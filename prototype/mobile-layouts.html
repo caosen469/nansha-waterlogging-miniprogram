@@ -1,0 +1,619 @@
+<!doctype html>
+<!--
+  PROTOTYPE — THROWAWAY. 非生产代码，非 Vue scaffold。
+  Branch: prototype/6-miniprogram-mobile-layout   ·   Ticket: caosen469/nansha-waterlogging-miniprogram#6
+
+  Question: 网页版「看/知/判」三列并排布局在手机上放不下，手机端布局选哪种？
+  Plan: 三个结构性不同的移动布局变体，经 ?variant=A|B|C + 浮动条 + ←/→ 切换；每个变体
+        覆盖 顶部拍照/相册输入 + 三阶段渐进揭示 + 横向证据链窄屏换行 + 地图卡片。
+        「▶ 重放渐进」按真实事件序列（thinking → 看 → 知 → 判 → done）重放，看每个布局如何逐段揭示。
+        场景切换 happy(有位置) / degraded(无位置) 验证降级路径的地图卡片与 context 块。
+        数据严格镜像 frontend/src/composables/mockStream.ts 的 AnalysisResult；标签镜像 frontend/src/labels.ts。
+
+    A — 纵向单页滚动：一屏内上下滚动看全部三阶段。
+    B — 三 Tab / 横滑：看/知/判 分 tab，单屏聚焦一阶段，可横滑。
+    C — 分步 Stepper：顶部 1→2→3 步进，只展示当前(最新)步，自动前进，可回看。
+
+  premium 视觉 token 复用 frontend/src/styles/premium.css。
+  注意：地图卡片为 SVG 占位（真实实现 = <map> 组件 + WGS84→GCJ-02，见 ticket #5/#9）；本原型只判布局。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Prototype · 小程序三段式布局（看/知/判）</title>
+<style>
+  /* ════════════ premium tokens（复用 frontend/src/styles/premium.css）════════════ */
+  :root{
+    --c-bg:#f4f1ea; --c-card:#fffdf8; --c-text:#1f1b16; --c-text-2:#5b5043; --c-text-3:#8a7d6b;
+    --c-border:#e6dfcf; --c-primary:#9a7b3f; --c-primary-d:#7e6232;
+    --c-success:#6b7f4e; --c-warning:#b07b2e; --c-danger:#9a4a3a; --c-info:#7b6f5e;
+    --c-radius:4px;
+    --serif:Georgia,"Songti SC","Noto Serif SC","STSong",serif;
+    --sans:-apple-system,"PingFang SC","Microsoft YaHei",Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:#191512; /* 深色底让手机框跳出 */
+    font-family:var(--sans); font-size:13px; line-height:1.55; color:var(--c-text);
+  }
+
+  /* —— 外层：说明条 + 手机框 —— */
+  .stage{display:flex;flex-direction:column;align-items:center;padding:14px 10px 90px;min-height:100vh}
+  .hud{
+    display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:center;
+    color:#e8dfd0;font-size:12px;margin-bottom:12px;
+  }
+  .hud b{font-family:var(--serif);font-size:14px;color:#f0e6cf;letter-spacing:.5px}
+  .hud .note{color:#9c8f7b}
+  .hud button{
+    background:#2c2620;color:#e8dfd0;border:1px solid #4a4136;border-radius:14px;
+    padding:4px 12px;cursor:pointer;font-size:12px;
+  }
+  .hud button.on{background:var(--c-primary);border-color:var(--c-primary);color:#fff}
+  .hud .replay{background:var(--c-primary);border-color:var(--c-primary);color:#fff;font-weight:600}
+
+  .phone{
+    width:390px;max-width:100%;
+    background:#0c0a08;border-radius:40px;padding:11px;
+    box-shadow:0 20px 60px rgba(0,0,0,.6);
+  }
+  .phone-screen{
+    background:var(--c-bg);border-radius:30px;overflow:hidden;position:relative;
+    height:760px;max-height:78vh;
+    display:flex;flex-direction:column;
+  }
+
+  /* —— 手机内通用元件 —— */
+  .screen-scroll{flex:1;overflow-y:auto;padding:0 0 20px}
+  .muted{color:var(--c-text-3)}
+  .text-2{color:var(--c-text-2)}
+  .small{font-size:11px}
+  .card{
+    background:var(--c-card);border:1px solid var(--c-border);border-top:2px solid var(--c-primary);
+    border-radius:var(--c-radius);padding:12px;margin:0 10px 10px;box-shadow:0 1px 3px rgba(60,45,20,.07);
+  }
+  .card h3{font-family:var(--serif);font-size:14px;margin:0 0 8px;color:var(--c-text);letter-spacing:.4px}
+  .mini{background:#faf6ec;border:1px solid var(--c-border);border-radius:var(--c-radius);padding:9px 11px;margin:0 0 8px}
+  .mini h4{font-family:var(--sans);font-size:12px;margin:0 0 5px;color:var(--c-text-2);display:flex;align-items:center;gap:6px}
+  .mini.unavail{opacity:.72}
+  .uh{font-size:11px;color:var(--c-warning)}
+  .kv{display:flex;gap:6px;margin:2px 0;font-size:12px}
+  .kv .k{color:var(--c-text-3);min-width:64px;flex-shrink:0}
+  .kv .v{color:var(--c-text)}
+  hr.thin{border:none;border-top:1px dashed var(--c-border);margin:9px 0}
+
+  .tag{display:inline-block;padding:0 7px;border-radius:3px;font-size:11px;line-height:20px;background:#f0e9d8;color:var(--c-primary-d);border:1px solid #e0d5b8;margin:1px 3px 1px 0}
+  .tag.s{background:#eef0e4;color:#5e703f;border-color:#dde0cc}
+  .tag.w{background:#f5ebd9;color:#8a5e1f;border-color:#ecd9b8}
+  .tag.d{background:#f3e3df;color:#8a3a2c;border-color:#e6cac1}
+  .tag.i{background:#eee9e0;color:#6f6253;border-color:#ddd5c6}
+  .tag.big{font-size:15px;line-height:26px;padding:0 11px;font-weight:600}
+
+  .placeholder{border:1px dashed var(--c-border);border-radius:var(--c-radius);padding:22px 12px;text-align:center;color:var(--c-text-3);margin:0 10px 10px;font-size:12px}
+
+  .hero{width:100%;border-radius:var(--c-radius);display:block;border:1px solid var(--c-border)}
+
+  /* 地图 SVG 占位卡片 */
+  .mapcard{position:relative;padding:7px}
+  .mapcard svg{display:block;width:100%;height:150px;border-radius:3px}
+  .map-lab{position:absolute;font-size:10px;background:rgba(255,253,248,.92);padding:1px 6px;border-radius:3px;border:1px solid var(--c-border);color:var(--c-text-2)}
+  .no-point{position:absolute;inset:7px;display:flex;align-items:center;justify-content:center;color:var(--c-text-3);background:#faf6ec;border-radius:3px;font-size:12px}
+
+  /* 阶段头 */
+  .stagehead{display:flex;align-items:center;gap:8px;margin:2px 10px 8px;padding-bottom:7px;border-bottom:2px solid var(--c-primary)}
+  .stagehead .badge{font-size:11px;color:#fff;background:var(--c-primary);min-width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;padding:0 5px}
+  .stagehead b{font-family:var(--serif);font-size:15px;letter-spacing:.5px}
+  .stagehead .dur{margin-left:auto;font-size:11px;color:var(--c-text-3)}
+
+  /* 横向证据链 —— flex-wrap 窄屏换行 */
+  .flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:5px}
+  .fnode{border:1px solid var(--c-border);border-left-width:3px;border-radius:3px;padding:6px 8px;font-size:11px;background:#faf6ec;min-width:88px;max-width:150px;line-height:1.4;flex:1 1 auto}
+  .fnode .ftype{font-weight:600;font-size:10px;margin-bottom:2px}
+  .fnode .fline{color:var(--c-text-2)}
+  .farrow{display:flex;align-items:center;color:var(--c-text-3);font-size:15px;font-weight:700}
+
+  /* 事件判定 banner */
+  .assess{background:linear-gradient(180deg,#f6efe0,var(--c-card));border:1px solid #d9c79a;border-top:2px solid var(--c-primary);border-radius:var(--c-radius);padding:11px 13px;margin:0 0 10px}
+  .assess .sev{font-family:var(--serif);font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .assess .reason{margin-top:5px;color:var(--c-text-2);font-size:12px}
+
+  /* ════════════ 变体 A — 纵向单页滚动 ════════════ */
+  .a-progress{display:flex;align-items:center;gap:3px;margin:2px 10px 10px;padding:9px 11px;background:var(--c-card);border:1px solid var(--c-border);border-radius:var(--c-radius);font-size:11px;color:var(--c-text-3)}
+  .a-progress .pstep{display:flex;align-items:center;gap:5px}
+  .a-progress .pstep .n{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;border:2px solid currentColor;font-size:10px;font-weight:600}
+  .a-progress .pstep.done{color:var(--c-success)}
+  .a-progress .pstep.done .n{background:var(--c-success);color:#fff;border-color:var(--c-success)}
+  .a-progress .pstep.now{color:var(--c-primary)}
+  .a-progress .pbar{width:18px;height:2px;background:var(--c-border);margin:0 2px}
+  .a-progress .pbar.done{background:var(--c-success)}
+  .a-think{margin:0 10px 8px;padding:7px 11px;background:var(--c-card);border:1px dashed var(--c-border);border-radius:var(--c-radius);font-family:var(--serif);font-size:12px;color:var(--c-text-2)}
+  .a-think .lab{color:var(--c-text-3);font-size:11px}
+
+  /* ════════════ 变体 B — 三 Tab / 横滑 ════════════ */
+  .b-tabs{display:flex;margin:0 10px 8px;background:var(--c-card);border:1px solid var(--c-border);border-radius:var(--c-radius);overflow:hidden}
+  .b-tab{flex:1;text-align:center;padding:8px 0;font-size:13px;color:var(--c-text-3);cursor:pointer;position:relative;border:none;background:transparent}
+  .b-tab .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--c-border);margin-left:4px;vertical-align:middle}
+  .b-tab.arrived{color:var(--c-text-2)}
+  .b-tab.arrived .dot{background:var(--c-success)}
+  .b-tab.active{color:var(--c-primary);font-weight:600}
+  .b-tab.active::after{content:"";position:absolute;left:20%;right:20%;bottom:0;height:2px;background:var(--c-primary)}
+  .b-pane{flex:1;overflow-y:auto;padding:2px 0 16px}
+  .b-think{margin:0 10px 8px;padding:7px 11px;background:var(--c-card);border:1px dashed var(--c-border);border-radius:var(--c-radius);font-family:var(--serif);font-size:12px;color:var(--c-text-2)}
+
+  /* ════════════ 变体 C — 分步 Stepper ════════════ */
+  .c-stepper{margin:4px 10px 10px;background:var(--c-card);border:1px solid var(--c-border);border-radius:var(--c-radius);padding:9px 11px}
+  .c-steps{display:flex;align-items:center}
+  .c-step{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--c-text-3);cursor:pointer;font-size:11px}
+  .c-step .n{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;border:2px solid currentColor;font-size:11px;font-weight:600}
+  .c-step.done{color:var(--c-success)}
+  .c-step.done .n{background:var(--c-success);color:#fff;border-color:var(--c-success)}
+  .c-step.now{color:var(--c-primary)}
+  .c-step.now .n{border-color:var(--c-primary);box-shadow:0 0 0 3px rgba(154,123,63,.15)}
+  .c-bar{height:2px;flex:0 0 26px;background:var(--c-border);margin:0 4px 16px}
+  .c-bar.done{background:var(--c-success)}
+  .c-body{flex:1;overflow-y:auto;padding:2px 0 16px}
+  .c-nav{display:flex;gap:8px;margin:0 10px 10px}
+  .c-nav button{flex:1;background:var(--c-card);border:1px solid var(--c-border);border-radius:var(--c-radius);padding:7px;font-size:12px;color:var(--c-text-2);cursor:pointer}
+  .c-nav button:disabled{opacity:.4;cursor:default}
+  .c-nav button.primary{background:var(--c-primary);border-color:var(--c-primary);color:#fff}
+  .c-think{margin:0 10px 8px;padding:7px 11px;background:var(--c-card);border:1px dashed var(--c-border);border-radius:var(--c-radius);font-family:var(--serif);font-size:12px;color:var(--c-text-2)}
+
+  /* 输入条（各变体共用，位于手机顶部） */
+  .inputbar{background:var(--c-card);border-bottom:1px solid var(--c-border);padding:9px 10px;display:flex;align-items:center;gap:8px}
+  .inputbar .thumb{width:46px;height:46px;border-radius:var(--c-radius);object-fit:cover;border:1px solid var(--c-border);flex-shrink:0;display:block;background:#faf6ec}
+  .inputbar .thumb.empty{display:flex;align-items:center;justify-content:center;color:var(--c-text-3);font-size:10px}
+  .inputbar .field{flex:1;min-width:0}
+  .inputbar input{width:100%;border:1px solid var(--c-border);border-radius:3px;padding:5px 8px;font-size:12px;background:#fff;color:var(--c-text)}
+  .inputbar .caps{display:flex;gap:4px;margin-bottom:4px}
+  .inputbar .caps button{flex:1;border:1px solid var(--c-border);background:#faf6ec;border-radius:3px;padding:3px 0;font-size:11px;color:var(--c-text-2);cursor:pointer}
+  .inputbar .go{background:var(--c-primary);border:none;color:#fff;border-radius:var(--c-radius);padding:8px 10px;font-size:12px;cursor:pointer;flex-shrink:0}
+  .inputbar .go[disabled]{opacity:.6}
+
+  /* 手机顶部 mini 状态条 */
+  .statusbar{display:flex;align-items:center;gap:8px;padding:8px 14px 4px;font-family:var(--serif);font-size:13px;color:var(--c-primary);font-weight:700}
+  .statusbar .tagline{font-family:var(--sans);font-weight:400;font-size:10px;color:var(--c-text-3);margin-left:auto}
+
+  /* 浮动切换条 */
+  #switcher{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#2c2c2c;color:#fff;border-radius:24px;padding:7px 8px;display:flex;align-items:center;gap:4px;box-shadow:0 8px 28px rgba(0,0,0,.5);z-index:99;font-size:13px}
+  #switcher button{background:transparent;color:#fff;border:none;width:32px;height:32px;border-radius:50%;cursor:pointer;font-size:18px}
+  #switcher button:hover{background:rgba(255,255,255,.16)}
+  #switcher .lbl{padding:0 10px;white-space:nowrap}
+  #switcher .lbl b{color:#e7c98a}
+
+  .reveal{animation:pop .32s ease}
+  @keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="hud">
+    <b>🌊 小程序三段式布局 · 原型</b>
+    <span class="note">（THROWAWAY · 非生产）</span>
+    <span>场景：</span>
+    <button id="sc-happy" class="on">有位置（happy）</button>
+    <button id="sc-degraded">无位置（降级）</button>
+    <button class="replay" id="replay">▶ 重放渐进</button>
+    <span class="note">← / → 切换布局 · 手机框内可直接点</span>
+  </div>
+
+  <div class="phone">
+    <div class="phone-screen" id="screen"></div>
+  </div>
+</div>
+
+<div id="switcher">
+  <button id="prev" title="上一个布局 (←)">‹</button>
+  <span class="lbl" id="vlabel"></span>
+  <button id="next" title="下一个布局 (→)">›</button>
+</div>
+
+<script>
+/* ───────────────────────── 标签（镜像 frontend/src/labels.ts）───────────────────────── */
+const LABEL = {
+  waterlogging_level:{L0:"L0 · 无/轻微潮湿",L1:"L1 · ≈0–3 cm",L2:"L2 · ≈3–10 cm",L3:"L3 · ≈10–20 cm",L4:"L4 · ≈20–30 cm",L5:"L5 · >30 cm",LX:"LX · 无法判断"},
+  waterlogging_status:{present:"存在",absent:"不存在",uncertain:"不确定"},
+  surface_condition:{dry:"干燥",wet:"潮湿",suspected_water:"疑似积水",clear_water:"明确积水",unknown:"无法判断"},
+  reflection_type:{water_reflection:"水面倒影",wet_road_glare:"潮湿反光",light_glare:"灯光反射",shadow:"阴影",lens_artifact:"镜头异常",unknown:"未知"},
+  patch_coverage:{localized:"局部",moderate:"中等范围",extensive:"大范围",unknown:"未知"},
+  visual_impact_hint:{none:"无明显影响",minor:"轻微",obstructing:"覆盖道路/标线",submerging:"接近底盘",unclear:"无法判断"},
+  confidence:{high:"高",medium:"中",low:"低"},
+  grounding_status:{grounded:"已定位",ambiguous:"歧义",unresolved:"未定位"},
+  location_source:{exif:"图片 EXIF",user_latlon:"手动经纬度",geocoded_text:"地名解析",none:"无"},
+  availability:{available:"可用",unavailable:"不可用",uncertain:"不确定"},
+  block_type:{road:"道路",elevation:"高程",terrain:"地形"},
+  highway_class:{motorway:"高速",trunk:"干道",primary:"主干路",secondary:"次干路",tertiary:"支路",unclassified:"未分级",residential:"居住区道路",living_street:"生活街道",service:"服务路",other:"其他"},
+  context_source:{osm:"OSM 路网",srtm_local:"本地 SRTM 30m",opentopography:"OpenTopography",open_meteo:"Open-Meteo（兜底）",open_elevation:"Open-Elevation（兜底）",user_provided:"用户输入"},
+  lowness_class:{level_or_higher:"平坦/偏高",slightly_low:"轻微低洼",moderately_low:"中等低洼",significantly_low:"显著低洼",insufficient_data:"数据不足"},
+  unavailability_reason:{no_data_in_bounds:"范围内无数据",grounding_unresolved:"未挂接到道路",low_pixel_count:"有效像素过少",fallback_used:"使用兜底数据源",source_error:"数据源异常",not_applicable:"本场景不适用"},
+  unresolved_reason:{out_of_buffer:"距最近路段超 100m",outside_nansha:"点位不在南沙范围",geocode_failed:"地名无法解析",no_location:"未提供位置"},
+  knowledge_type:{terrain_risk:"地形风险",road_impact:"道路通行影响"},
+  mechanism:{rule:"规则推导",llm:"模型推断"},
+  evidence_ref_type:{observation:"画面观察",grounding:"道路定位",context:"城市数据",derived:"规则派生"},
+  road_actor:{pedestrian:"行人",non_motor_vehicle:"非机动车",motor_vehicle:"机动车"},
+  road_impact_level:{low:"低",medium:"中",high:"高",severe:"严重",uncertain:"无法判断"},
+  event_severity:{ordinary_puddle:"普通局部积水",suspected_flood_significant:"疑似具内涝意义",uncertain:"不确定"},
+};
+function L(g,c){return (LABEL[g]&&LABEL[g][c])||(c==null?"—":c);}
+
+/* ───────────────────────── mock 数据（镜像 mockStream.ts）───────────────────────── */
+const IMG = "../data/images/road_water1.jpg";
+const IMG_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="200"><rect width="360" height="200" fill="#e8e2d4"/><path d="M0 140 Q120 90 220 120 T360 80" stroke="#c9a94f" stroke-width="14" opacity=".45" fill="none"/><rect x="150" y="90" width="90" height="50" rx="6" fill="#9a7b3f" opacity=".35"/><text x="180" y="115" text-anchor="middle" font-size="16" fill="#7e6232">积水图</text></svg>');
+
+function happy(){
+  return {
+    hasLoc:true,
+    timings:{observation:3180,grounding:182,context:241,knowledge:1540},
+    observation:{
+      overall_confidence:"medium", presence_probability:0.82,
+      observed_summary:"路面有大面积积水，覆盖一条车道，水面可见倒影；车辆缓慢通过，无明显溅起。",
+      waterlogging:{
+        status:"present", waterlogging_level:"L2",
+        depth_cm:{min:4,max:9,most_likely:6}, depth_confidence:"medium",
+        water_patches:[{coverage:"moderate",waterlogging_level:"L2",location_in_frame:"右侧一条车道，纵向延伸"}],
+        surface_condition:"clear_water",
+        visual_cues:{reflection_present:true,reflection_type:"water_reflection",visible_water_boundary:true,visible_waterline:false,visible_ripple_or_wave:false},
+        reference_objects:[{object:"轿车",relation_to_water:"水位至轮毂下沿",reliability:"high"}],
+        visual_impact_hint:"obstructing",
+        visual_evidence:[{evidence:"积水覆盖约一条车道，路面标线被淹没",reliability:"high"},{evidence:"水面可见车辆与环境倒影",reliability:"medium"}],
+      },
+      visible_location_text:"进港大道",
+    },
+    grounding:{
+      status:"grounded", source:"user_latlon",
+      best_match:{road_name:"进港大道",highway:"primary",match_distance_m:8.2,confidence:"high",osm_way_id:"123456789"},
+      candidates:[{road_name:"港前大道",match_distance_m:42.1,confidence:"low"}],
+      unresolved_reason:null,
+    },
+    context:{blocks:[
+      {block_type:"road",availability:"available",road_name:"进港大道",highway_class:"primary",lanes:4,is_bridge:false,is_tunnel:false,maxspeed:60,offset_distance_m:8.2,provenance:{source:"osm",data_vintage:"2026-08-01"}},
+      {block_type:"elevation",availability:"available",elevation_pt:2.1,stats:{min:0.8,max:3.4,mean:1.9,std:0.6,valid_pixels:121},provenance:{source:"srtm_local",data_vintage:"2000-02-11"}},
+      {block_type:"terrain",availability:"available",lowness:{composite:1.2,lowness_class:"moderately_low"},provenance:{source:"srtm_local",data_vintage:"2000-02-11"}},
+    ]},
+    knowledge:{
+      knowledge_items:[
+        {knowledge_type:"terrain_risk",statement:"该路段处于相对低洼区（多尺度 TPI 复合约 1.2 m，属中等低洼），遇强降雨易汇水。",confidence:"medium",mechanism:"rule",rule_id:"terrain_tpi_moderately_low",lowness_class:"moderately_low",composite_tpi_m:1.2,
+          evidence:[{ref_type:"context",block_type:"terrain",field_path:"lowness.composite",note:"多尺度 TPI 复合 = 1.2 m"},{ref_type:"derived",rule_id:"classify_lowness",value:"moderately_low",note:"低洼分级 = 中等低洼"}]},
+        {knowledge_type:"road_impact",statement:"积水（约 6 cm）覆盖一条车道，预计对机动车通行造成明显影响，行人/非机动车影响中等。",confidence:"medium",mechanism:"llm",
+          impacts:[{actor:"motor_vehicle",level:"high"},{actor:"non_motor_vehicle",level:"medium"},{actor:"pedestrian",level:"medium"}],
+          evidence:[{ref_type:"observation",field_path:"waterlogging.waterlogging_level",note:"积水等级 L2，深度 ≈ 6 cm"},{ref_type:"grounding",field_path:"best_match.highway",note:"挂接主干路 (primary)，4 车道"}]},
+      ],
+      event_assessment:{severity:"suspected_flood_significant",confidence:"medium",mechanism:"llm",
+        reasoning:"视觉证据明确（大面积积水 + 倒影 + 标线淹没），且该点处于中等低洼、为城市主干道，综合判断具有内涝意义；非单纯局部水洼。"},
+      explanation:"综合画面观察与城市数据：进港大道（主干道）该路段为中等低洼区，当前积水约 6 cm 覆盖一条车道，判断为疑似具内涝意义的积水事件，建议关注后续降雨与排水。",
+    },
+  };
+}
+function degraded(){
+  const base = happy();
+  return {
+    hasLoc:false,
+    timings:{observation:3110,grounding:12,context:40,knowledge:920},
+    observation:base.observation,
+    grounding:{status:"unresolved",source:"none",best_match:null,candidates:[],unresolved_reason:"no_location"},
+    context:{blocks:[
+      {block_type:"road",availability:"unavailable",reason:"grounding_unresolved",provenance:{source:"osm"}},
+      {block_type:"elevation",availability:"unavailable",reason:"no_data_in_bounds",stats:{valid_pixels:0},provenance:{source:"srtm_local"}},
+      {block_type:"terrain",availability:"unavailable",reason:"no_data_in_bounds",lowness:{lowness_class:"insufficient_data"},provenance:{source:"srtm_local"}},
+    ]},
+    knowledge:{
+      knowledge_items:[],
+      event_assessment:{severity:"uncertain",confidence:"low",mechanism:"llm",
+        reasoning:"仅凭画面可见积水（L2），但缺少位置与城市数据，无法判断是否处于低洼区、是否为主干道，事件级别不确定。"},
+      explanation:"未提供位置，无法进行道路挂接与城市数据装配；仅基于图像给出视觉层面的积水判断，事件意义待补充位置后复核。",
+    },
+  };
+}
+
+/* ───────────────────────── 运行态 ───────────────────────── */
+const STAGES = [
+  {key:"observation", n:1, short:"看", name:"我所见 · What I See"},
+  {key:"context",    n:2, short:"知", name:"我所知 · What I Know"},   // 知 = grounding + context
+  {key:"knowledge",  n:3, short:"判", name:"这意味着 · What It Means"},
+];
+const state = {
+  scenario:"happy",
+  variant:"A",
+  thinking:"",
+  image:true,          // 默认已选图（聚焦布局，不做真实上传）
+  arrived:{observation:false,context:false,knowledge:false},
+  activeTab:"1",
+  activeStep:"1",
+  replaying:false,
+};
+
+function result(){ return state.scenario==="degraded" ? degraded() : happy(); }
+
+/* ── 通用渲染片段 ── */
+function tag(sev,html,big){ return `<span class="tag ${sev}${big?" big":""}">${html}</span>`; }
+function levelSev(l){ return ({L0:"s",L1:"s",L2:"",L3:"w",L4:"d",L5:"d",LX:"w"})[l]||"i"; }
+function availSev(s){ return s==="available"?"s":(s==="uncertain"?"i":"w"); }
+
+function mapMock(r){
+  const g=r.grounding;
+  const grounded = g.status==="grounded" && g.best_match;
+  return `<div class="card mapcard">
+    <svg viewBox="0 0 360 150" preserveAspectRatio="xMidYMid slice">
+      <defs><pattern id="g" width="18" height="18" patternUnits="userSpaceOnUse"><path d="M18 0 L0 0 0 18" fill="none" stroke="#e0d9c8" stroke-width="1"/></pattern></defs>
+      <rect width="360" height="150" fill="url(#g)"/>
+      <path d="M-10 120 Q 120 70 240 100 T 370 60" fill="none" stroke="#e8cf8a" stroke-width="9" stroke-linecap="round" opacity=".6"/>
+      <path d="M-10 120 Q 120 70 240 100 T 370 60" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="8 8"/>
+      <path d="M60 160 L 180 20 L 300 160" fill="none" stroke="#b8b0a0" stroke-width="5" opacity=".35"/>
+      ${grounded?`<circle cx="180" cy="82" r="8" fill="#9a4a3a" stroke="#fff" stroke-width="2.5"/>
+       <circle cx="180" cy="82" r="22" fill="none" stroke="#9a7b3f" stroke-width="1.5" stroke-dasharray="4 4"/>`:`<text x="180" y="82" text-anchor="middle" fill="#8a7d6b" font-size="12">⚠ 无位置</text>`}
+    </svg>
+    ${grounded?`<span class="map-lab" style="left:10px;top:10px">OSM · 进港大道</span><span class="map-lab" style="right:10px;bottom:10px">偏移 ≈ 8.2 m</span>`:""}
+    ${grounded?"":`<div class="no-point">⚠ 无位置 · 跳过道路挂接与城市数据</div>`}
+  </div>`;
+}
+
+function obsBody(r){
+  const o=r.observation, w=o.waterlogging;
+  const cues=[]; const c=w.visual_cues;
+  if(c.reflection_present) cues.push("反光："+L("reflection_type",c.reflection_type));
+  if(c.visible_water_boundary) cues.push("可见水域边界");
+  if(c.visible_waterline) cues.push("可见水线");
+  if(c.visible_ripple_or_wave) cues.push("可见涟漪/波浪");
+  const d=w.depth_cm;
+  const depth = (d.most_likely!=null?`约 ${d.most_likely} cm`:"") + (d.min!=null&&d.max!=null&&d.min!==d.max?`（范围 ${d.min}–${d.max} cm）`:"");
+  return `
+  <div class="card"><img class="hero" src="${IMG}" alt="待分析图片" onerror="this.src='${IMG_SVG}'"></div>
+  <div class="card" style="text-align:center">
+    ${tag(levelSev(w.waterlogging_level), L("waterlogging_level",w.waterlogging_level), true)}
+    <div class="muted small" style="margin-top:6px">${L("waterlogging_status",w.status)} · ${L("surface_condition",w.surface_condition)} · ${L("visual_impact_hint",w.visual_impact_hint)}</div>
+    <hr class="thin"><div class="text-2" style="text-align:left;font-size:12px">${o.observed_summary}</div>
+  </div>
+  <div class="card"><h3>积水量化</h3>
+    <div class="kv"><span class="k">深度估计</span><span class="v">${depth||"—"} <span class="muted small">（置信度 ${L("confidence",w.depth_confidence)}）</span></span></div>
+    ${w.water_patches.map(p=>`<div class="kv"><span class="k">积水区域</span><span class="v">${tag("n",L("patch_coverage",p.coverage)+" · "+L("waterlogging_level",p.waterlogging_level))}<span class="muted small">${p.location_in_frame}</span></span></div>`).join("")}
+  </div>
+  <div class="card"><h3>视觉线索</h3>
+    ${cues.length?cues.map(x=>tag("i",x)).join(""):`<div class="muted small">无明显结构性视觉线索。</div>`}
+    ${w.reference_objects.map(x=>`<div class="kv"><span class="k">参照物</span><span class="v">${x.object} <span class="muted small">· ${x.relation_to_water}（${L("confidence",x.reliability)}）</span></span></div>`).join("")}
+  </div>
+  <div class="card"><h3>可信度</h3>
+    <div class="kv"><span class="k">总体置信度</span><span class="v">${L("confidence",o.overall_confidence)}</span></div>
+    <div class="kv"><span class="k">检出概率</span><span class="v">${Math.round(o.presence_probability*100)}%</span></div>
+    <div class="kv"><span class="k">画面 OSD 文字</span><span class="v">${o.visible_location_text||"—"}</span></div>
+  </div>`;
+}
+
+function ctxBody(r){
+  const g=r.grounding;
+  const grounded = g.status==="grounded" && g.best_match;
+  const blocks=r.context.blocks;
+  return `
+  ${mapMock(r)}
+  <div class="card"><h3>道路挂接 · Grounding</h3>
+    <div class="kv"><span class="k">状态</span><span class="v">${tag(grounded?"s":"w",L("grounding_status",g.status))} <span class="muted small">· 来源 ${L("location_source",g.source)}</span></span></div>
+    ${grounded?`
+      <div class="kv"><span class="k">挂接路段</span><span class="v"><b>${g.best_match.road_name||"（无名）"}</b></span></div>
+      <div class="kv"><span class="k">道路等级</span><span class="v">${g.best_match.highway} <span class="muted small">· 偏移 ${g.best_match.match_distance_m.toFixed(1)} m · 置信度 ${L("confidence",g.best_match.confidence)}</span></span></div>
+      <div class="kv"><span class="k">其他候选</span><span class="v muted small">${g.candidates.length?g.candidates.map(c=>`${c.road_name}（${c.match_distance_m.toFixed(0)}m）`).join("、"):"—"}</span></div>`
+    :`<div class="uh">⚠ ${L("unresolved_reason",g.unresolved_reason)}</div>`}
+  </div>
+  ${blocks.map(b=>{
+    const ok=b.availability==="available";
+    let body="";
+    if(b.block_type==="road") body=ok?`<div class="kv"><span class="k">道路</span><span class="v">${b.road_name} · ${L("highway_class",b.highway_class)} · ${b.lanes} 车道</span></div>
+      <div class="kv"><span class="k">属性</span><span class="v muted small">${b.is_bridge?"桥 ":""}${b.is_tunnel?"隧 ":""}${b.maxspeed?`限速 ${b.maxspeed} `:""}· 偏移 ${b.offset_distance_m}m</span></div>`:"";
+    if(b.block_type==="elevation") body=ok?`<div class="kv"><span class="k">点高程</span><span class="v">${b.elevation_pt} m</span></div>
+      <div class="kv"><span class="k">邻域统计</span><span class="v muted small">min ${b.stats.min} / max ${b.stats.max} / mean ${b.stats.mean} / σ ${b.stats.std}（${b.stats.valid_pixels} 像素）</span></div>`:"";
+    if(b.block_type==="terrain") body=ok?`<div class="kv"><span class="k">低洼等级</span><span class="v">${tag(b.lowness.lowness_class==="significantly_low"?"d":b.lowness.lowness_class==="moderately_low"?"w":"s",L("lowness_class",b.lowness.lowness_class))}</span></div>
+      <div class="kv"><span class="k">多尺度 TPI</span><span class="v muted small">复合 ${b.lowness.composite} m</span></div>`:"";
+    const src = ok?`<div class="muted small" style="margin-top:3px">来源：${L("context_source",b.provenance.source)}${b.provenance.data_vintage?`（${b.provenance.data_vintage}）`:""}</div>`:"";
+    return `<div class="mini ${ok?"":"unavail"}">
+      <h4>${L("block_type",b.block_type)} <span style="margin-left:auto">${tag(availSev(b.availability),L("availability",b.availability))}</span></h4>
+      ${ok?body:`<div class="uh">⚠ ${L("unavailability_reason",b.reason)}</div>`}${src}
+    </div>`;
+  }).join("")}`;
+}
+
+function knowBody(r){
+  const k=r.knowledge, ea=k.event_assessment;
+  const sevCls = ea.severity==="uncertain"?"sev-uncertain":ea.severity==="ordinary_puddle"?"sev-ordinary":"";
+  const sevTag = ea.severity==="suspected_flood_significant"?"d":ea.severity==="uncertain"?"i":"s";
+  const items = k.knowledge_items.map(it=>{
+    const icon = it.knowledge_type==="terrain_risk"?"⛰":"🚗";
+    const extra = it.knowledge_type==="road_impact"
+      ? `<div class="kv" style="margin:3px 0"><span class="k">通行影响</span><span class="v">${it.impacts.map(x=>`${L("road_actor",x.actor)} ${tag(x.level==="high"||x.level==="severe"?"d":x.level==="medium"?"w":"s",L("road_impact_level",x.level))}`).join(" ")}</span></div>`
+      : `<div class="kv" style="margin:3px 0"><span class="k">低洼</span><span class="v">${tag("w",L("lowness_class",it.lowness_class))} <span class="muted small">· TPI 复合 ${it.composite_tpi_m} m</span></span></div>`;
+    const ev = it.evidence.map(e=>`<span class="tag i">${L("evidence_ref_type",e.ref_type)} · ${e.note||e.field_path||e.value}</span>`).join(" ");
+    return `<div class="mini">
+      <h4>${icon} ${L("knowledge_type",it.knowledge_type)} <span style="margin-left:auto">${tag(it.mechanism==="rule"?"s":"w", L("mechanism",it.mechanism) + (it.rule_id ? " · " + it.rule_id : ""))}</span></h4>
+      <div style="font-size:12px">${it.statement}</div>${extra}
+      <div style="margin-top:5px;font-size:11px">${ev}</div>
+      <div class="muted small" style="margin-top:3px">置信度 ${L("confidence",it.confidence)}</div>
+    </div>`;
+  }).join("") || `<div class="mini unavail"><div class="uh">（资格门关闭：依赖的 context/grounding 缺失，本轮无知识条目产出）</div></div>`;
+  return `
+  <div class="assess">
+    <div class="sev">${tag(sevTag,"事件判定："+L("event_severity",ea.severity),true)} <span class="muted small">${L("mechanism",ea.mechanism)} · 置信度 ${L("confidence",ea.confidence)}</span></div>
+    <div class="reason">${ea.reasoning}</div>
+  </div>
+  ${items}
+  <div class="card"><h3>📝 综合解释</h3><div class="muted" style="font-size:12px">${k.explanation}</div></div>`;
+}
+
+function chainBody(r){
+  const segs=[];
+  const o=r.observation.waterlogging;
+  segs.push({type:"observation",label:"画面观察",lines:[`${L("waterlogging_status",o.status)} · ${L("waterlogging_level",o.waterlogging_level)}`,`影响 ${L("visual_impact_hint",o.visual_impact_hint)}`]});
+  const g=r.grounding;
+  if(g.status==="grounded"&&g.best_match) segs.push({type:"grounding",label:"道路定位",lines:[g.best_match.road_name,`${g.best_match.highway} · 偏移 ${g.best_match.match_distance_m.toFixed(1)} m`]});
+  const tBlk=r.context.blocks.find(b=>b.block_type==="terrain"&&b.availability==="available");
+  const eBlk=r.context.blocks.find(b=>b.block_type==="elevation"&&b.availability==="available");
+  if(tBlk||eBlk){const lines=[]; if(tBlk) lines.push(`TPI 复合 ${tBlk.lowness.composite} m → ${L("lowness_class",tBlk.lowness.lowness_class)}`); if(eBlk) lines.push(`点高程 ${eBlk.elevation_pt} m（mean ${eBlk.stats.mean}）`); segs.push({type:"context",label:"城市数据",lines});}
+  r.knowledge.knowledge_items.forEach(it=>{segs.push({type:"derived",label:it.mechanism==="rule"?`规则派生 · ${it.rule_id}`:`模型推断 · ${L("knowledge_type",it.knowledge_type)}`,lines:[it.statement.length>30?it.statement.slice(0,29)+"…":it.statement]});});
+  const ea=r.knowledge.event_assessment;
+  segs.push({type:"assessment",label:"事件判定",lines:[L("event_severity",ea.severity),`置信度 ${L("confidence",ea.confidence)}`]});
+  const color={observation:"#9c27b0",grounding:"#7b6f5e",context:"#6b7f4e",derived:"#b07b2e",assessment:"#9a4a3a"};
+  return `<div class="card"><h3>🔗 完整证据链</h3><div class="flow">
+    ${segs.map((s,i)=>`<div class="fnode" style="border-left-color:${color[s.type]}"><div class="ftype" style="color:${color[s.type]}">${s.label}</div>${s.lines.map(l=>`<div class="fline">${l}</div>`).join("")}</div>${i<segs.length-1?'<div class="farrow">→</div>':''}`).join("")}
+  </div></div>`;
+}
+
+function inputBar(){
+  return `<div class="inputbar">
+    ${state.image?`<img class="thumb" src="${IMG}" onerror="this.src='${IMG_SVG}'">`:`<div class="thumb empty">未选图</div>`}
+    <div class="field">
+      <div class="caps">
+        <button onclick="pickImage()">📷 拍照</button>
+        <button onclick="pickImage()">🖼 相册</button>
+      </div>
+      <input placeholder="${state.scenario==="happy"?"进港大道 · 南沙":"位置：道路名 / 地名（可空，走降级）"}" value="${state.scenario==="happy"?"进港大道 · 南沙":""}">
+    </div>
+    <button class="go" ${state.replaying?"disabled":""} onclick="replay()">${state.replaying?"分析中…":"🔍 分析"}</button>
+  </div>`;
+}
+function thinkView(){
+  if(!state.thinking) return "";
+  return `<div class="${state.variant==="A"?"a-think":state.variant==="B"?"b-think":"c-think"}"><span class="lab">💭 思考中 · </span>${state.thinking}</div>`;
+}
+function statusbar(){
+  return `<div class="statusbar">🌊 积水研判 Demo <span class="tagline">${state.scenario==="happy"?"有位置 · 全阶段":"无位置 · 降级路径"}</span></div>`;
+}
+function stageHead(s, arrived){
+  return `<div class="stagehead"><span class="badge">${s.n}</span><b>${s.name}</b>${arrived?`<span class="dur">${ms(s)}</span>`:""}</div>`;
+}
+function ms(s){
+  const r=result();
+  if(s.key==="observation") return r.timings.observation+" ms";
+  if(s.key==="context") return (r.timings.grounding+r.timings.context)+" ms";
+  return r.timings.knowledge+" ms";
+}
+
+/* ════════════ 变体 A — 纵向单页滚动 ════════════ */
+function renderA(){
+  const r=result();
+  const a=state.arrived;
+  return statusbar() + inputBar() +
+  `<div class="screen-scroll" id="a-scroll">
+    <div class="a-progress">${STAGES.map((s,i)=>{
+      const done=a[s.key], now = !done && (i===0 || a[STAGES[i-1].key]);
+      return `<div class="pstep ${done?"done":now?"now":""}"><span class="n">${s.n}</span>${s.short}</div>${i<2?`<div class="pbar ${done?"done":""}"></div>`:""}`;
+    }).join("")}</div>
+    ${thinkView()}
+    ${a.observation?`${stageHead(STAGES[0],true)}<div class="reveal">${obsBody(r)}</div>`:`<div class="placeholder">等待 Stage 1 · 我所见…</div>`}
+    ${a.context?`${stageHead(STAGES[1],true)}<div class="reveal">${ctxBody(r)}</div>`:`<div class="placeholder">等待 Stage 2 · 我所知…</div>`}
+    ${a.knowledge?`${stageHead(STAGES[2],true)}<div class="reveal">${knowBody(r)}</div>${chainBody(r)}`:`<div class="placeholder">等待 Stage 3 · 这意味着…</div>`}
+  </div>`;
+}
+
+/* ════════════ 变体 B — 三 Tab / 横滑 ════════════ */
+function renderB(){
+  const r=result();
+  const a=state.arrived;
+  const tabName = {observation:"1",context:"2",knowledge:"3"};
+  const tabs = STAGES.map(s=>`<button class="b-tab ${a[s.key]?"arrived":""} ${state.activeTab===tabName[s.key]?"active":""}" onclick="setTab('${tabName[s.key]}')">${s.short}<span class="dot"></span></button>`).join("");
+  let pane="";
+  if(state.activeTab==="1") pane = a.observation ? `<div class="reveal">${stageHead(STAGES[0],true)}${obsBody(r)}</div>` : `<div class="placeholder">等待 Stage 1 · 我所见…</div>`;
+  else if(state.activeTab==="2") pane = a.context ? `<div class="reveal">${stageHead(STAGES[1],true)}${ctxBody(r)}</div>` : `<div class="placeholder">等待 Stage 2 · 我所知…</div>`;
+  else pane = a.knowledge ? `<div class="reveal">${stageHead(STAGES[2],true)}${knowBody(r)}</div>${chainBody(r)}` : `<div class="placeholder">等待 Stage 3 · 这意味着…</div>`;
+  return statusbar() + inputBar() + `<div class="b-tabs">${tabs}</div>` + thinkView() + `<div class="b-pane" id="b-pane">${pane}</div>`;
+}
+
+/* ════════════ 变体 C — 分步 Stepper ════════════ */
+function renderC(){
+  const r=result();
+  const a=state.arrived;
+  const idx = {observation:0,context:1,knowledge:2};
+  const stepName = {"1":"observation","2":"context","3":"knowledge"};
+  const cur = stepName[state.activeStep];
+  const curIdx = idx[cur];
+  const steps = STAGES.map((s,i)=>{
+    const done=a[s.key];
+    const now = state.activeStep===String(s.n);
+    return `<div class="c-step ${done?"done":""} ${now?"now":""}" onclick="setStep('${s.n}')"><span class="n">${s.n}</span><span>${s.short}</span></div>${i<2?`<div class="c-bar ${done?"done":""}"></div>`:""}`;
+  }).join("");
+  let body="";
+  if(cur==="observation") body = a.observation?`<div class="reveal">${stageHead(STAGES[0],true)}${obsBody(r)}</div>`:`<div class="placeholder">等待 Stage 1 · 我所见…</div>`;
+  else if(cur==="context") body = a.context?`<div class="reveal">${stageHead(STAGES[1],true)}${ctxBody(r)}</div>`:`<div class="placeholder">等待 Stage 2 · 我所知…</div>`;
+  else body = a.knowledge?`<div class="reveal">${stageHead(STAGES[2],true)}${knowBody(r)}</div>${chainBody(r)}`:`<div class="placeholder">等待 Stage 3 · 这意味着…</div>`;
+  return statusbar() + inputBar() + `<div class="c-stepper"><div class="c-steps">${steps}</div></div>` + thinkView() +
+  `<div class="c-body" id="c-body">${body}</div>
+   <div class="c-nav">
+     <button ${curIdx<=0?"disabled":""} onclick="setStep('${String(curIdx)}')">‹ 上一步</button>
+     <button class="primary" ${curIdx>=2?"disabled":""} onclick="setStep('${String(curIdx+2)}')">下一步 ›</button>
+   </div>`;
+}
+
+/* ── 路由 / 切换 ── */
+const VARIANTS=[
+  {key:"A",name:"纵向单页滚动"},
+  {key:"B",name:"三 Tab / 横滑"},
+  {key:"C",name:"分步 Stepper"},
+];
+function curKey(){ return (new URLSearchParams(location.search).get("variant")||"A").toUpperCase(); }
+function render(){
+  const key=curKey();
+  state.variant = VARIANTS.some(v=>v.key===key)?key:"A";
+  const v=VARIANTS.find(x=>x.key===state.variant);
+  const el=document.getElementById("screen");
+  el.innerHTML = state.variant==="A"?renderA():state.variant==="B"?renderB():renderC();
+  document.getElementById("vlabel").innerHTML=`<b>${v.key}</b> — ${v.name}`;
+}
+function cycle(d){
+  const i=VARIANTS.findIndex(v=>v.key===state.variant);
+  const n=VARIANTS[(i+d+VARIANTS.length)%VARIANTS.length];
+  const u=new URL(location); u.searchParams.set("variant",n.key); history.replaceState(null,"",u);
+  render();
+}
+
+/* ── 交互 ── */
+window.pickImage=function(){ state.image=!state.image; render(); };
+window.setTab=function(n){ state.activeTab=n; render(); };
+window.setStep=function(n){ state.activeStep=n; render(); };
+
+const THINK = "我先把这张图看一遍：路面有大面积积水，覆盖一条车道，水面有倒影…" + "接着用位置去挂接路网、查高程与地形。最后综合判断这是什么样的积水事件。";
+
+window.replay=async function(){
+  if(state.replaying) return;
+  state.replaying=true;
+  state.thinking=""; state.arrived={observation:false,context:false,knowledge:false};
+  state.activeTab="1"; state.activeStep="1";
+  render();
+  const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+  // thinking 分段喂入
+  for(const seg of THINK.match(/.{1,10}/g)||[]){ state.thinking+=seg; render(); await wait(34); }
+  await wait(200);
+  // 看
+  state.arrived.observation=true; state.thinking=""; render(); scrollLatest(); await wait(420);
+  // 知
+  state.arrived.context=true; state.activeTab="2"; state.activeStep="2"; render(); scrollLatest(); await wait(420);
+  // 判
+  state.arrived.knowledge=true; state.activeTab="3"; state.activeStep="3"; render(); scrollLatest(); await wait(200);
+  state.replaying=false; render();
+};
+function scrollLatest(){
+  const el = state.variant==="A"?document.getElementById("a-scroll"):state.variant==="B"?document.getElementById("b-pane"):document.getElementById("c-body");
+  if(el){ el.scrollTop = el.scrollHeight; }
+}
+
+document.getElementById("next").onclick=()=>cycle(1);
+document.getElementById("prev").onclick=()=>cycle(-1);
+document.getElementById("replay").onclick=()=>replay();
+document.getElementById("sc-happy").onclick=()=>{ state.scenario="happy"; document.getElementById("sc-happy").classList.add("on"); document.getElementById("sc-degraded").classList.remove("on"); render(); };
+document.getElementById("sc-degraded").onclick=()=>{ state.scenario="degraded"; document.getElementById("sc-degraded").classList.add("on"); document.getElementById("sc-happy").classList.remove("on"); render(); };
+document.addEventListener("keydown",e=>{
+  const tagName=(e.target&&e.target.tagName)||"";
+  if(/INPUT|TEXTAREA/.test(tagName)||(e.target&&e.target.isContentEditable)) return;
+  if(e.key==="ArrowRight") cycle(1);
+  if(e.key==="ArrowLeft") cycle(-1);
+});
+
+// 变体 B 横滑（touch）
+let tx=0;
+document.getElementById("screen").addEventListener("touchstart",e=>{ tx=e.touches[0].clientX; },{passive:true});
+document.getElementById("screen").addEventListener("touchend",e=>{
+  if(state.variant!=="B") return;
+  const dx=e.changedTouches[0].clientX-tx;
+  if(Math.abs(dx)>40){ const order=["1","2","3"]; const i=order.indexOf(state.activeTab); const n=order[Math.max(0,Math.min(2, i+(dx<0?1:-1)))]; setTab(n); }
+},{passive:true});
+
+render();
+</script>
+</body>
+</html>
