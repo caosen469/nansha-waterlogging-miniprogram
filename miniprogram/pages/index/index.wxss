@@ -1,0 +1,46 @@
+.shell {
+  padding: 96rpx 48rpx;
+}
+
+.shell-card {
+  background: #fffdf8;
+  border: 1rpx solid #e6dfcf;
+  border-radius: 16rpx;
+  padding: 48rpx 40rpx;
+}
+
+.shell-title {
+  font-size: 44rpx;
+  font-weight: 600;
+  color: #1f1b16;
+}
+
+.shell-sub {
+  margin-top: 8rpx;
+  font-size: 26rpx;
+  color: #8a7d6b;
+}
+
+.shell-row {
+  margin-top: 32rpx;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.shell-label {
+  font-size: 26rpx;
+  color: #5b5043;
+}
+
+.shell-value {
+  font-size: 30rpx;
+  font-weight: 500;
+  color: #9a7b3f;
+}
+
+.shell-note {
+  margin-top: 40rpx;
+  font-size: 24rpx;
+  color: #8a7d6b;
+}

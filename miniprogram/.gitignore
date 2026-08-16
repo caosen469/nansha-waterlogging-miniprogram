@@ -1,0 +1,4 @@
+node_modules/
+project.private.config.json
+*.local
+.DS_Store

@@ -1,0 +1,7 @@
+/* 全局样式：骨架阶段最小化。premium 视觉 token 后续按需迁移。 */
+page {
+  background: #f4f1ea;
+  color: #1f1b16;
+  font-size: 28rpx;
+  line-height: 1.6;
+}

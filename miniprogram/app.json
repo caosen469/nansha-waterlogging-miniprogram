@@ -1,0 +1,11 @@
+{
+  "pages": ["pages/index/index"],
+  "window": {
+    "navigationBarTitleText": "南沙积水研判",
+    "navigationBarBackgroundColor": "#f4f1ea",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f4f1ea"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,0 +1,17 @@
+<view class="shell">
+  <view class="shell-card">
+    <view class="shell-title">南沙积水研判</view>
+    <view class="shell-sub">小程序骨架已就位（ticket #12）</view>
+
+    <view class="shell-row">
+      <text class="shell-label">契约镜像标签示例</text>
+      <text class="shell-value">{{stageLabel}}</text>
+    </view>
+    <view class="shell-row">
+      <text class="shell-label">阶段码本</text>
+      <text class="shell-value">{{stageCode}}</text>
+    </view>
+
+    <view class="shell-note">app.json / app.ts / app.wxss + 契约镜像 types.ts / labels.ts + vitest 已挂载。</view>
+  </view>
+</view>
